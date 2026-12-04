@@ -1,8 +1,12 @@
+// Versioned data identity is shared by generation and experiment specifications.
+export const DATASET_VERSIONS=Object.freeze({moons:'synthetic-v1',circles:'synthetic-v2',spiral:'synthetic-v2',xor:'synthetic-v2',digits:'digits-uci-v1',iris:'iris-uci-v1',wine:'wine-uci-v1',breast:'breast-uci-v1',wave:'synthetic-v1',chirp:'synthetic-v2'});
+export const GENERATION_SEED=20261028;
+export const SPLIT_SEED=314159;
 export function rng(seed){let state=seed>>>0;return ()=>{let t=state+=0x6D2B79F5;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return ((t^t>>>14)>>>0)/4294967296;};}
 export function normal(random){return Math.sqrt(-2*Math.log(Math.max(1e-12,random())))*Math.cos(2*Math.PI*random());}
 export function shuffle(items,random){const a=[...items];for(let i=a.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
 export function makeDataset(name,digitRows=null){
-  const random=rng(20261028);let rows,task,outputs;
+  const random=rng(GENERATION_SEED);let rows,task,outputs;
   if(name==='moons'){
     rows=Array.from({length:3000},(_,i)=>{const y=i%2,t=random()*Math.PI;return {id:i,x:[(y?1-Math.cos(t):Math.cos(t))+.2*normal(random),(y?.5-Math.sin(t):Math.sin(t))+.2*normal(random)],y};});task='classification';outputs=2;
   }else if(name==='circles'){
@@ -25,13 +29,13 @@ export function makeDataset(name,digitRows=null){
   }else throw new Error('共通データセットから選択してください。');
   const train=[],validation=[],test=[];
   const groups=task==='classification'?Array.from({length:outputs},(_,k)=>rows.filter(r=>r.y===k)):[rows];
-  for(const group of groups){const a=shuffle(group,rng(314159+group[0].id)),n=Math.floor(a.length*.7),v=Math.floor(a.length*.15);train.push(...a.slice(0,n));validation.push(...a.slice(n,n+v));test.push(...a.slice(n+v));}
+  for(const group of groups){const a=shuffle(group,rng(SPLIT_SEED+group[0].id)),n=Math.floor(a.length*.7),v=Math.floor(a.length*.15);train.push(...a.slice(0,n));validation.push(...a.slice(n,n+v));test.push(...a.slice(n+v));}
   const inputs=rows[0].x.length,mean=new Array(inputs).fill(0),scale=new Array(inputs).fill(1);
   if(name!=='digits'){
     for(let j=0;j<inputs;j++){mean[j]=train.reduce((s,r)=>s+r.x[j],0)/train.length;scale[j]=Math.sqrt(train.reduce((s,r)=>s+(r.x[j]-mean[j])**2,0)/train.length)||1;}
     for(const r of rows)r.x=r.x.map((v,j)=>(v-mean[j])/scale[j]);
   }
-  return {name,version:name==='digits'?'digits-uci-v1':['iris','wine','breast'].includes(name)?name+'-uci-v1':['moons','wave'].includes(name)?'synthetic-v1':'synthetic-v2',task,inputs,outputs,train:shuffle(train,rng(888)),validation,test,preprocessing:{mean,scale,fitOn:'train only',digits:name==='digits'?'pixel / 16':null},splitSeed:314159,generationSeed:20261028};
+  return {name,version:DATASET_VERSIONS[name],task,inputs,outputs,train:shuffle(train,rng(888)),validation,test,preprocessing:{mean,scale,fitOn:'train only',digits:name==='digits'?'pixel / 16':null},splitSeed:SPLIT_SEED,generationSeed:GENERATION_SEED};
 }
 export const FILE_DATASETS=Object.freeze({
   digits:{file:'digits-v1.json',sha256:'f984821d12b8b038b539d9ce08387af6ec203cb77e86039f8bb5c25226d2a3ac'},

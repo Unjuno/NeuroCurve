@@ -64,3 +64,11 @@ main{max-width:1660px}.intro{margin-top:26px;margin-bottom:24px;padding:33px 37p
 :focus-visible{outline:3px solid #18998e;outline-offset:3px;scroll-margin:16px}
 @media(max-width:850px){.workflow-ribbon{grid-template-columns:1fr}.workflow-facts{gap:10px}}
 @media(max-width:420px){.workflow-ribbon{padding:12px}.workflow-facts{grid-template-columns:1fr}.workflow-facts>div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding-bottom:6px}.workflow-facts dt{margin:0}.workflow-facts dd{text-align:right}}
+
+/* Portable experiment plan: explicit user action; no auto-save or upload. */
+.experiment-plan{margin:14px 0 16px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--paper)}
+.experiment-plan summary{font-weight:700;cursor:pointer;color:var(--ink)}
+.experiment-plan .fine{margin:8px 0;overflow-wrap:anywhere}
+.experiment-plan-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.experiment-plan-actions button{min-height:40px;white-space:normal}
+@media(max-width:480px){.experiment-plan-actions button{width:100%;min-height:44px}}

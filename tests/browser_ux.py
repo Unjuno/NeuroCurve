@@ -22,10 +22,18 @@ with sync_playwright() as p:
   constructor(){this.onmessage=null;}
   terminate(){}
   postMessage(config){
-   const tasks=globalThis.NC_BUNDLE['core/suite.js'].SUITES.core.tasks;
-   const reports=tasks.map(dataset=>({dataset,mode:'quick',datasetVersion:'test-fixture',settings:{seeds:[17]},runs:['Custom','ReLU','Swish','GELU'].map(name=>({name,seed:17,backend:'native-js-cpu',dtype:'float64',test:{metric:['wave','chirp'].includes(dataset)?(name==='Custom'?.18:.2):(name==='Custom'?.84:.80)}}))}));
+   const experiment=config.experiment;
+   const tasks=experiment.tasks;
+   const reports=tasks.map(({id:dataset,version:datasetVersion})=>({
+     version:1,dataset,mode:'quick',datasetVersion,definition:experiment.definition,
+     settings:{steps:150,seeds:[17],hidden:[32,32],batch:64,optimizer:'Adam',learningRate:.001},
+     runs:['Custom','ReLU','Swish','GELU'].map(name=>({name,seed:17,failed:false,backend:'native-js-cpu',dtype:'float64',
+       metricName:['wave','chirp'].includes(dataset)?'RMSE':'Accuracy',
+       test:{metric:['wave','chirp'].includes(dataset)?(name==='Custom'?.18:.2):(name==='Custom'?.84:.80)},
+       config:{steps:150,batch:64,hidden:[32,32],learningRate:.001,optimizer:'Adam'}}))
+    }));
    const score=globalThis.NC_BUNDLE['core/suite.js'].scoreSuite(reports,'core');
-   const result={version:2,kind:'suite',suiteId:'core-v1',createdAt:new Date().toISOString(),definition:globalThis.NC_BUNDLE['core/activation.js'].defaultDefinition(),mode:'quick',reports,score,backendSelection:{effective:'native-js-cpu'}};
+   const result={version:2,kind:'suite',suiteId:'core-v1',createdAt:new Date().toISOString(),definition:experiment.definition,experiment,mode:'quick',reports,score,backendSelection:{requested:'cpu',effective:'native-js-cpu',gpuVerified:false}};
    this.onmessage({data:{type:'complete',result}});
   }
  };
@@ -43,12 +51,14 @@ with sync_playwright() as p:
  assert page.locator('#share-score-pack').is_disabled()
  print('PASS: scope change hides old score')
  page.select_option('#evaluation-scope','core')
- assert page.locator('#suite-score').inner_text()==score
- print('PASS: previous score returns when the identical configuration is restored')
+ assert page.locator('#suite-score').inner_text()=='—'
+ print('PASS: restored settings still require a fresh evaluation')
  page.select_option('#benchmark-mode','full')
  assert page.locator('#suite-score').inner_text()=='—'
  print('PASS: budget change hides old score')
  page.select_option('#benchmark-mode','quick')
+ assert page.locator('#suite-score').inner_text()=='—'
+ page.click('#start-training')
  assert page.locator('#suite-score').inner_text()==score
  page.evaluate("""() => {
   navigator.canShare=()=>true;
@@ -59,7 +69,8 @@ with sync_playwright() as p:
  if page.evaluate('window.__shared ?? null') is None:
   print('Share debug:', page.locator('#toast').inner_text(), page.evaluate('({canShare:typeof navigator.canShare,share:typeof navigator.share})'))
  pack=page.evaluate('JSON.parse(window.__shared)')
- assert pack['format']=='neurocurve-share-pack-v1'
+ assert pack['format']=='neurocurve-share-pack-v2'
+ assert pack['experiment']['selection']['scope']=='core'
  assert pack['definition']['kind']=='valleys'
  assert pack['benchmark']['score']['complete'] is True
  assert 'secret' not in str(pack).lower() or '秘密キー・生データは含みません' in str(pack)
