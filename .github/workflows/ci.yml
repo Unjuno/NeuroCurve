@@ -26,3 +26,14 @@ jobs:
         run: npm run benchmark:suite
       - name: Build ChatGPT Sites static bundle
         run: npm run build:sites-static
+      - name: Browser acceptance — real CPU learning and cross-session experiment replay
+        run: |
+          python3 -m venv "$RUNNER_TEMP/nc-browser"
+          "$RUNNER_TEMP/nc-browser/bin/python" -m pip install --disable-pip-version-check playwright==1.57.0
+          chrome="$(command -v google-chrome || command -v chromium || true)"
+          if [ -n "$chrome" ]; then
+            export CHROMIUM_PATH="$chrome"
+          else
+            "$RUNNER_TEMP/nc-browser/bin/python" -m playwright install --with-deps chromium
+          fi
+          "$RUNNER_TEMP/nc-browser/bin/python" tests/browser_experiment_replay.py
