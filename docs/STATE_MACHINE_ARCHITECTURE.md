@@ -81,3 +81,17 @@ The local UI transitions to `partial` for incomplete single-task experiments and
 Changing evaluation settings after a completed, partially failed, cancelled or failed run marks the prior terminal evaluation as **stale**. Failures following edits to a curve during a run are also stale, since they refer to an older revision. Terminal UI repaint occurs even when a Worker produced zero tasks. The browser-local learning engine and opt-in-only storage rules are unchanged.
 
 Verification: `tests/result-integrity.test.js`, `tests/workflow-terminal-selection.test.js`, unit suite, syntax/dataset checks, offline Sites build; CI on the final SHA is required. Production Sites sharing and real hardware GPU training remain separate unverified gates.
+
+## 2026-12-05 — First-principles experiment contract
+
+**Premise:** a measurement is meaningful only relative to the exact inputs and protocol that produced it. A UI state or a Worker completion flag cannot substitute for those inputs.
+
+- `core/experiment.js` is a deeply frozen, versioned experiment specification: validated curve definition, task IDs, dataset versions and file SHA-256, generation/split seeds, requested backend and fixed benchmark protocol.
+- The browser captures this specification once at the start, before sending it to the Worker. The Worker validates/reconstructs it and attaches the specification to its returned result.
+- The UI checks the returned specification, curve, scope, task ordering, dataset version, requested/effective backend and every successful run's precision. It re-derives suite scores from the underlying reports. Mismatched completion is rejected; an explicitly failed task can remain a partial result. No remote attestation is claimed.
+- An explicit JSON plan download/import restores the curve and settings without trusting an imported score or starting an evaluation. Portable score packs include the same specification and the observed backend; server URL sharing still stores the function definition only. Imported locally restricted definitions retain a local-only marker. An automatic backend selection may choose a different device; identical settings do not guarantee bitwise-equal GPU results.
+- Offline bundling verifies all four committed datasets, not just Digits. Real Core 6 CPU CI additionally checks the completion contract. Optional browser fixtures now use protocol-valid mock reports and no longer assume a stale score can become current by reverting selectors.
+
+Boundaries: no automatic storage/upload; no deployment; no new dependency; no claim that a local client's measurements were independently verified. Real browser/GPU and production share/delete acceptance remain separate gates.
+
+**Browser acceptance gate:** CI additionally uses a pinned, test-only Playwright runner with installed Chrome/Chromium (or a downloaded Chromium if absent). `tests/browser_experiment_replay.py` draws a curve, saves a plan, trains all 24 Core 6 CPU runs, transfers the score pack to an independent 390px browser context, rejects a mismatched dataset-version plan, ignores a fabricated imported score, and reruns the same 24 experiments. It checks equal task metrics and aggregate on the same CI browser/host, not cross-hardware bitwise reproducibility. OS native sharing is replaced only for the test of file-download fallback.

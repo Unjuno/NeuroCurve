@@ -2,6 +2,7 @@ import {defaultDefinition,validateDefinition,compileDefinition,analyze,PRESETS,P
 import {exportPython,functionCSV,curveSVG} from './core/export.js';
 import {summarize} from './core/training.js';
 import {auditSingleBenchmark,describeTaskFailure} from './core/result-integrity.js';
+import {createExperimentSpec,validateExperimentSpec,auditExperimentCompletion} from './core/experiment.js';
 import {initialWorkflow,transitionWorkflow,isEvaluationBusy,isCurrentResult,canCertifySuiteScore,suiteDisplayStatus,maySubmitShare,mayRecoverShare,workflowLabel} from './core/workflow-machine.js';
 import {normalizeStrokePoints} from './core/sketch-stroke.js';
 import {createWorkerWatchdog} from './core/worker-watchdog.js';
@@ -12,6 +13,7 @@ let toastTimer,renderTimer,workerWatchdog=null,plotView=null,gesture=null;
 const snapshot=()=>({definition:clone(state.def),origin:clone(state.source)});
 // Reducer is the source of truth for phase, run identity and revision validity.
 let workflow=initialWorkflow();
+function currentExperimentSpec(){return createExperimentSpec(state.def,{scope:$('evaluation-scope').value,dataset:$('dataset').value,mode:$('benchmark-mode').value,backend:$('compute-backend').value});}
 function evaluationKey(){
  const scope=$('evaluation-scope').value;
  return JSON.stringify({scope,dataset:scope==='single'?$('dataset').value:null,mode:$('benchmark-mode').value,backend:$('compute-backend').value});
@@ -54,7 +56,8 @@ function invalidateScore(){
    $('share-status').textContent='旧版の投稿結果を確認できていません。現在の曲線は送信しません。削除キーを保管してください。';
   consentChanged();
  }
- if(state.result){state.scoreStale=true;renderSuiteScore();syncScoreStale();}
+ if(state.result||state.suiteReports.length){state.scoreStale=true;renderSuiteScore();syncScoreStale();}
+ $('experiment-plan-status').textContent='現在の曲線・評価条件をファイルとして保存できます。';
 }
 function setDef(d,{history=true,controls=false}={}){
   try{const clean=validateDefinition(d);if(history){state.history.push(snapshot());if(state.history.length>50)state.history.shift();state.future=[];}state.def=clean;state.dirty=true;invalidateScore();if(controls)refreshControls();scheduleRender();}
@@ -186,7 +189,8 @@ function syncScoreStale(){
 }
 function scopeChanged(){
  dispatchWorkflow({type:'SELECTION_CHANGED',key:evaluationKey()});
- if(state.result&&workflow.evaluation.phase==='stale')state.scoreStale=true;
+ if(workflow.evaluation.phase==='stale')state.scoreStale=true;
+ $('export-experiment-plan').disabled=state.busy;$('choose-experiment-plan').disabled=state.busy;$('import-experiment-plan').disabled=state.busy;
  const scope=$('evaluation-scope').value,selected=scope!=='single';
  $('dataset').disabled=selected||state.busy;$('dataset').closest('label').classList.toggle('hidden',selected);
  $('suite-overview').classList.toggle('hidden',!selected);
@@ -200,7 +204,7 @@ function renderSuiteScore(){
  const inFlightStale=isEvaluationBusy(workflow)&&
   (workflow.evaluation.runRevision!==workflow.documentRevision||
    workflow.evaluation.runSelection!==workflow.evaluation.selection);
- const outdated=(!!state.result&&(state.scoreStale||!matchesRunSelection()))||inFlightStale;
+ const outdated=workflow.evaluation.phase==='stale'||(!!state.result&&(state.scoreStale||!matchesRunSelection()))||inFlightStale;
  const score=scoreSuite(outdated?[]:state.suiteReports,scope),table=$('suite-tasks');
  const certified=canCertifySuiteScore(workflow,{
   scoreComplete:score.complete&&state.result?.score?.complete===true,
@@ -221,7 +225,7 @@ function renderSuiteScore(){
  const categories=$('suite-categories');categories.replaceChildren();
  for(const [id,value] of Object.entries(score.categories)){const row=document.createElement('div');row.className='category-row';const title=document.createElement('span');title.textContent=CATEGORY_LABEL[id];const scale=document.createElement('div');scale.className='category-scale';const bar=document.createElement('progress');bar.max=100;bar.value=value??0;bar.setAttribute('aria-label',CATEGORY_LABEL[id]+' 相対点・基準50点');scale.append(bar);const num=document.createElement('strong');num.textContent=value===null?'—':value.toFixed(2);row.append(title,scale,num);categories.append(row);}
  for(const name of SUITES[scope].tasks){
-  const task=score.tasks.find(t=>t?.id===name),report=state.suiteReports.find(r=>r.dataset===name),tr=document.createElement('tr');
+  const task=score.tasks.find(t=>t?.id===name),report=outdated?null:state.suiteReports.find(r=>r.dataset===name),tr=document.createElement('tr');
   if(task?.score>50)tr.classList.add('better');
   const format=(n,type)=>Number.isFinite(n)?type==='classification'?(n*100).toFixed(2)+'%':n.toFixed(4):'—';
   const failureCause=report&&!task?describeTaskFailure(report):null;
@@ -261,17 +265,42 @@ $('share-score-pack').onclick=async()=>{
  const r=state.result,score=r?.score;if(!canCertifySuiteScore(workflow,{
   scoreComplete:!!score?.complete,selectionMatches:!state.scoreStale&&matchesRunSelection(),resultMatches:r?.kind==='suite'
  }))return;
- const pack={format:'neurocurve-share-pack-v1',definition:clone(r.definition),benchmark:{suiteId:r.suiteId,mode:r.mode,score:clone(score)},environment:{backend:state.backendInfo?.effective??'unknown',dtype:state.backendInfo?.dtype??'unknown'},notice:'ユーザーが明示的に共有した自己申告スコア。サーバー検証・性能優位性の証明ではありません。削除キー・生データは含みません。'};
+ const pack={format:'neurocurve-share-pack-v2',definition:clone(r.definition),experiment:clone(r.experiment),origin:r.origin??null,benchmark:{suiteId:r.suiteId,mode:r.mode,score:clone(score)},environment:{backend:r.environment?.backend??'unknown',dtype:r.environment?.dtype??'unknown'},notice:'ユーザーが明示的に共有した自己申告スコア。サーバー検証・性能優位性の証明ではありません。削除キー・生データは含みません。'};
  const name='NeuroCurve-share-pack.json',file=new File([JSON.stringify(pack,null,2)],name,{type:'application/json'});
  try{if(navigator.canShare?.({files:[file]})&&navigator.share){await navigator.share({title:'NeuroCurve / 評価結果と関数',text:scoreCardText(),files:[file]});toast('端末の共有メニューに渡しました。');}
  else{download(name,file);toast('共有用JSONを保存しました。ファイルを送る相手を自分で選んでください。公開URLではありません。');}}
  catch(e){if(e.name!=='AbortError')toast('ファイル共有に失敗しました。保存してから共有してください。');}
 };
+$('export-experiment-plan').onclick=()=>{
+ if(state.busy)return;
+ try{const experiment=currentExperimentSpec();download('NeuroCurve-experiment-plan.json',JSON.stringify({format:'neurocurve-experiment-plan-v1',experiment,origin:state.source?{reuse:'local-only'}:null},null,2));$('experiment-plan-status').textContent='実験条件を保存しました。学習結果や削除キーは含みません。';}
+ catch(e){toast(e.message);}
+};
+$('choose-experiment-plan').onclick=()=>{if(!state.busy)$('import-experiment-plan').click();};
+$('import-experiment-plan').onchange=async event=>{
+ const file=event.target.files?.[0];event.target.value='';if(!file||state.busy)return;
+ if(file.size>131072)return toast('実験条件・共有ファイルは128 KiB以下にしてください。');
+ const revision=workflow.documentRevision,selection=workflow.evaluation.selection,sequence=workflow.evaluation.sequence;
+ try{
+  const raw=JSON.parse(await file.text()),experiment=validateExperimentSpec(raw.experiment??raw);
+  if(state.busy||revision!==workflow.documentRevision||selection!==workflow.evaluation.selection||sequence!==workflow.evaluation.sequence)return toast('読み込み中に条件が変更されたため、適用しませんでした。');
+  const p=experiment.selection;
+  state.mode=experiment.definition.kind;setDef(experiment.definition,{controls:true});
+  state.source=raw.origin?{reuse:'local-only'}:null;state.shared=null;$('shared-banner').classList.add('hidden');refreshControls();
+  $('evaluation-scope').value=p.scope;if(p.dataset)$('dataset').value=p.dataset;
+  $('benchmark-mode').value=p.mode;$('compute-backend').value=p.backend;scopeChanged();clearTimeout(renderTimer);render();tab('learning');
+  $('experiment-plan-status').textContent='曲線と条件を復元しました。ファイル内の点数は採用していません。評価を開始して再測定してください。'+(p.backend==='auto'?' 自動選択は端末によって計算方式が異なります。':'');
+ }catch(e){toast(e.message);}
+};
 function finishWorker(){workerWatchdog?.stop();workerWatchdog=null;$('workspace').inert=false;state.worker?.terminate();state.worker=null;state.busy=isEvaluationBusy(workflow);$('stop-training').disabled=true;$('dataset').disabled=false;$('benchmark-mode').disabled=false;$('compute-backend').disabled=false;$('evaluation-scope').disabled=false;scopeChanged();if($('evaluation-scope').value!=='single')renderSuiteScore();$('start-training').disabled=!state.analysis.safe;}
 $('start-training').onclick=()=>{
-  if(state.busy||!state.analysis.safe)return;if(!window.Worker)return toast('このブラウザはWorkerに対応していません。');
+  if(state.busy)return;if(!window.Worker)return toast('このブラウザはWorkerに対応していません。');
+   // Flush pending curve diagnostics before accepting the current revision.
+   clearTimeout(renderTimer);render();if(!state.analysis.safe)return;
+   let experiment;try{experiment=currentExperimentSpec();}catch(e){return toast(e.message);}
+   const experimentOrigin=state.source?{reuse:'local-only'}:null;
    if(!dispatchWorkflow({type:'RUN_START'}))return;const runId=workflow.evaluation.runId;
-  state.runConfig={scope:$('evaluation-scope').value,dataset:$('dataset').value,mode:$('benchmark-mode').value,backend:$('compute-backend').value};state.suiteReports=[];state.scoreStale=false;renderSuiteScore();state.backendInfo=null;$('effective-backend').textContent='GPU検査待ち / CPUも利用可';$('compute-backend').disabled=true;$('evaluation-scope').disabled=true;state.runs=[];state.loss={};state.result=null;$('export-results').disabled=true;$('start-training').disabled=true;$('stop-training').disabled=false;$('dataset').disabled=true;$('benchmark-mode').disabled=true;$('training-progress').value=0;$('training-status').textContent='初期化中 / この端末で実行';$('paired-results').replaceChildren();$('results-body').replaceChildren();$('single-result-status').hidden=true;$('single-result-status').textContent='';drawLoss();
+  state.runConfig={...experiment.selection};state.suiteReports=[];state.scoreStale=false;state.result=null;renderSuiteScore();state.backendInfo=null;$('export-experiment-plan').disabled=true;$('choose-experiment-plan').disabled=true;$('import-experiment-plan').disabled=true;$('effective-backend').textContent='GPU検査待ち / CPUも利用可';$('compute-backend').disabled=true;$('evaluation-scope').disabled=true;state.runs=[];state.loss={};state.result=null;$('export-results').disabled=true;$('start-training').disabled=true;$('stop-training').disabled=false;$('dataset').disabled=true;$('benchmark-mode').disabled=true;$('training-progress').value=0;$('training-status').textContent='初期化中 / この端末で実行';$('paired-results').replaceChildren();$('results-body').replaceChildren();$('single-result-status').hidden=true;$('single-result-status').textContent='';drawLoss();
   let worker;try{worker=new Worker('/worker.js',{type:'module'});}catch{dispatchWorkflow({type:'RUN_FAILURE',runId,error:'Workerを開始できません'});$('training-status').textContent='起動失敗: Workerを開始できません。';finishWorker();return;}state.worker=worker;$('workspace').inert=true;
   workerWatchdog=createWorkerWatchdog({
    onTimeout:phase=>{
@@ -295,11 +324,22 @@ $('start-training').onclick=()=>{
     else if(e.type==='progress'){state.loss[`${e.name}:${e.seed}`].push({step:e.step,loss:e.loss});$('training-progress').value=e.taskCount?(e.taskIndex+(e.index+e.step/e.steps)/e.total)/e.taskCount:(e.index+e.step/e.steps)/e.total;$('training-detail').textContent=`seed ${e.seed} · ${e.step}/${e.steps} 更新 · ${e.index+1}/${e.total} 実行`;drawLoss();}
     else if(e.type==='run-end'){state.runs.push(e.run);renderResults();}
     else if(e.type==='complete'){
+      const verified=auditExperimentCompletion(experiment,e.result);
+      if(!verified.matched){
+        const reason=verified.reasons[0]??'実験条件の照合に失敗しました。';
+        dispatchWorkflow({type:'RUN_FAILURE',runId,error:reason});
+        state.result=null;state.suiteReports=[];state.runs=[];state.loss={};$('results-body').replaceChildren();$('paired-results').replaceChildren();$('run-diagnostics').textContent='';
+        $('training-status').textContent='実行停止: 実験条件の不一致';$('training-detail').textContent=reason;
+        finishWorker();drawLoss();return;
+      }
       const audit=e.result?.kind==='suite'?null:auditSingleBenchmark(e.result);
-      const incomplete=e.result?.kind==='suite'?!e.result.score?.complete:!audit.complete;
-      dispatchWorkflow({type:incomplete?'RUN_PARTIAL':'RUN_SUCCESS',runId,error:'一部課題が失敗'});
-      state.result=e.result;state.scoreStale=workflow.evaluation.phase==='stale';
-      state.result.environment={userAgent:navigator.userAgent,logicalProcessors:navigator.hardwareConcurrency??null,backend:state.backendInfo?.effective??'unknown',dtype:state.backendInfo?.dtype??'unknown',clock:'not fixed / not available from browser'};
+      const incomplete=!verified.complete;
+      dispatchWorkflow({type:incomplete?'RUN_PARTIAL':'RUN_SUCCESS',runId,error:verified.reasons[0]??'一部課題が失敗'});
+      state.result={...e.result,experiment,origin:experimentOrigin,verification:{kind:'local-protocol-consistency',matched:true,complete:verified.complete,reasons:verified.reasons}};
+      if(state.result.kind==='suite')state.result.score=verified.score;
+      state.scoreStale=workflow.evaluation.phase==='stale';
+      state.result.environment={userAgent:navigator.userAgent,logicalProcessors:navigator.hardwareConcurrency??null,backend:verified.backend,dtype:verified.dtype,clock:'not fixed / not available from browser'};
+      $('effective-backend').textContent=verified.backend==='webgpu-compute'?'WebGPU · Float32':'CPU / JavaScript · Float64';
       if(state.result.kind==='suite'){
         state.suiteReports=state.result.reports;renderSuiteScore();
         $('training-status').textContent=state.result.score.complete?'全課題の評価が完了':'全課題を実行・一部失敗';
@@ -316,7 +356,7 @@ $('start-training').onclick=()=>{
     }
     else if(e.type==='error'){dispatchWorkflow({type:'RUN_FAILURE',runId,error:e.message});$('training-status').textContent='実行停止: '+e.message;finishWorker();}};
   worker.onerror=e=>{if(state.worker!==worker||workflow.evaluation.runId!==runId)return;dispatchWorkflow({type:'RUN_FAILURE',runId,error:e?.message??'Worker error'});$('training-status').textContent='実行エラー。ブラウザまたは共通データの取得状況を確認してください。';finishWorker();};
-  worker.postMessage({type:'start',definition:clone(state.def),dataset:$('dataset').value,mode:$('benchmark-mode').value,backend:$('compute-backend').value,scope:$('evaluation-scope').value});
+  worker.postMessage({type:'start',experiment});
 };
 $('evaluation-scope').onchange=scopeChanged;$('benchmark-mode').onchange=scopeChanged;$('compute-backend').onchange=scopeChanged;$('dataset').onchange=scopeChanged;scopeChanged();
 $('stop-training').onclick=()=>{dispatchWorkflow({type:'RUN_CANCEL',runId:workflow.evaluation.runId});finishWorker();$('training-status').textContent='学習を中断しました';$('training-detail').textContent='Workerを終了しました。GPU側の計算停止・解放はブラウザが管理します。';};
